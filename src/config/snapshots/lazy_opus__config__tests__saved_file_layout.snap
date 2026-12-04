@@ -1,0 +1,101 @@
+---
+source: src/config/mod.rs
+expression: "toml::to_string_pretty(&sample()).unwrap()"
+---
+version = 1
+active_project = "b"
+
+[[projects]]
+id = "a"
+name = "Zenon"
+
+[projects.repository]
+path = "C:/dev/a"
+remote = "origin"
+base_branch = "main"
+branch_template = "{key}-{slug}"
+worktree_dir = "../{branch}"
+
+[projects.hosting]
+platform = "github"
+host = "github.com"
+repository = "acme/a"
+
+[projects.hosting.auth]
+kind = "cli"
+
+[projects.tickets]
+basic_prefix = "ZEN"
+
+[[projects]]
+id = "b"
+name = "Acme Store"
+
+[projects.repository]
+path = "C:/dev/b"
+remote = "origin"
+base_branch = "main"
+branch_template = "{key}-{slug}"
+worktree_dir = "../{branch}"
+
+[projects.hosting]
+platform = "gitlab"
+host = "gitlab.example.com"
+repository = "team/sub/app"
+
+[projects.hosting.auth]
+kind = "token"
+secret = "lazy-opus:b:gitlab"
+
+[projects.tickets]
+basic_prefix = "LOC"
+
+[projects.tickets.jira]
+site = "https://example.atlassian.net"
+email = "dev@example.com"
+token = "lazy-opus:jira:example.atlassian.net:dev@example.com"
+project_key = "WIDGET"
+jql = "project = WIDGET AND assignee = currentUser() AND statusCategory != Done"
+
+[projects.statuses.transitions]
+branch_created = "3"
+merged = "10001"
+
+[[projects.statuses.list]]
+id = "3"
+name = "In Progress"
+category = "in_progress"
+icon = "◐"
+color = "yellow"
+
+[[projects.statuses.list]]
+id = "10001"
+name = "Done"
+category = "done"
+icon = "✓"
+color = "green"
+
+[[projects.statuses.list]]
+id = "10002"
+name = "Blocked"
+category = "in_progress"
+icon = "⏸"
+color = "red"
+off_path = true
+
+[projects.worktree_prep]
+shell = "pwsh"
+files = ["licence.key"]
+
+[[projects.worktree_prep.commands]]
+run = "npm ci"
+
+[projects.worktree_prep.commands.when]
+kind = "file_changed"
+path = "package-lock.json"
+
+[[projects.worktree_prep.commands]]
+run = "npm run build"
+
+[projects.worktree_prep.commands.when]
+kind = "always"

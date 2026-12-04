@@ -1,0 +1,16 @@
+---
+source: src/ui/mod.rs
+expression: "draw_sized(&app, 100, 12).backend()"
+---
+"┌ [1] Projets ──────────────────┐┌ Acme Store (actif) ─────────────────────────────────────────────┐"
+"│  Zenon                        ││  Nom des branches          {key}-{slug}                         │"
+"│● Acme Store                   ││  Dossier des worktrees     ../{branch}                          │"
+"│                               ││                                                                 │"
+"│                               ││Hébergement Git                                                  │"
+"│                               ││  Plateforme                GitLab                               │"
+"│                               ││  Hôte                      gitlab.example.com                   │"
+"│                               ││  Dépôt                     team/sub/app                         │"
+"│                               ││  Authentification          jeton enregistré                     │"
+"│                               ││                                                                 │"
+"└───────────────────────────────┘└─────────────────────────────────────────────────────────────────┘"
+"Entrée/espace activer · a nouveau · e ou Ctrl+l modifier · ? aide · q quitter              Lazy Opus"

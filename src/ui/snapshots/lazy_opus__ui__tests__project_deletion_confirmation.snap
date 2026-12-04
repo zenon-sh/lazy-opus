@@ -1,0 +1,20 @@
+---
+source: src/ui/mod.rs
+expression: "draw_sized(&app, 80, 16).backend()"
+---
+"┌ [1] Projets ───────────┐┌ Acme Store (actif) ────────────────────────────────┐"
+"│  Zenon                 ││Dépôt                                               │"
+"│● Acme Store            ││  Chemin                    C:/dev/b                │"
+"│                        ││  Remote                    origin                  │"
+"│      ╔ Supprimer le projet ═══════════════════════════════════════════╗      │"
+"│      ║                                                                ║      │"
+"│      ║  Retirer « Acme Store » de la configuration ?                  ║      │"
+"│      ║                                                                ║      │"
+"│      ║  Le dépôt, l'hébergement Git et Jira ne sont pas modifiés.     ║      │"
+"│      ║                                                                ║      │"
+"│      ║                                                                ║      │"
+"│      ╚════════════════════════════════════════════════════════════════╝      │"
+"│                        ││  Authentification          jeton enregistré        │"
+"│                        ││                                                    │"
+"└────────────────────────┘└────────────────────────────────────────────────────┘"
+"Entrée confirmer · Échap annuler                                       Lazy Opus"

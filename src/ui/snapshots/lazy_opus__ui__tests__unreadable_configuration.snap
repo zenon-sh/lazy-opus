@@ -1,0 +1,16 @@
+---
+source: src/ui/mod.rs
+expression: "draw_sized(&app, 80, 12).backend()"
+---
+"┌ [1] Projets ───────────┐┌────────────────────────────────────────────────────┐"
+"│Aucun projet            ││La configuration n'a pas pu être lue.               │"
+"│                        ││                                                    │"
+"│                        ││config.toml n'est pas une configuration valide :    │"
+"│                        ││ligne 3                                             │"
+"│                        ││                                                    │"
+"│                        ││Corrige le fichier puis relance lazy-opus : rien ne │"
+"│                        ││sera enregistré d'ici là.                           │"
+"│                        ││                                                    │"
+"│                        ││                                                    │"
+"└────────────────────────┘└────────────────────────────────────────────────────┘"
+"Entrée/espace activer · a nouveau · ? aide · q quitter                 Lazy Opus"

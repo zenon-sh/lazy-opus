@@ -1,0 +1,22 @@
+---
+source: src/ui/mod.rs
+expression: "draw_sized(&app, 80, 18).backend()"
+---
+"┌ [1] Projets ───────────┐┌ Acme Store (actif) ────────────────────────────────┐"
+"│  Zenon                 ││Dépôt                                               │"
+"│● Acme Store            ││  Chemin                    C:/dev/b                │"
+"│  Autr╔ Supprimer les jetons ══════════════════════════════════════════╗      │"
+"│      ║                                                                ║      │"
+"│      ║  Supprimer aussi les jetons de « Acme Store » du gestionnaire  ║      │"
+"│      ║  d'identification ?                                            ║      │"
+"│      ║                                                                ║      │"
+"│      ║    • lazy-opus:b:gitlab                                        ║      │"
+"│      ║                                                                ║      │"
+"│      ║  Conservés, car utilisés par un autre projet :                 ║      │"
+"│      ║    • lazy-opus:jira:example                                    ║      │"
+"│      ║                                                                ║      │"
+"│      ║                                                                ║      │"
+"│      ╚════════════════════════════════════════════════════════════════╝      │"
+"│                        ││  Tickets basiques          clés LOC-1, LOC-2…      │"
+"└────────────────────────┘└────────────────────────────────────────────────────┘"
+"Entrée confirmer · Échap annuler                                       Lazy Opus"

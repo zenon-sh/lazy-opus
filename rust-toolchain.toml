@@ -1,0 +1,5 @@
+# Only the channel and components are pinned: the host (msvc or gnu on Windows)
+# is a per-machine choice made with `rustup set default-host`.
+[toolchain]
+channel = "stable"
+components = ["clippy", "rustfmt"]

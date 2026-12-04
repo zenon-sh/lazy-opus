@@ -1,0 +1,20 @@
+---
+source: src/ui/mod.rs
+expression: "draw_sized(&app, 80, 16).backend()"
+---
+"┌ [1] Projets ───────────┐┌ Acme Store 2 (modifié) ────────────────────────────┐"
+"│  Zenon                 ││Projet                                              │"
+"│● Acme Store            ││● Nom                       Acme Store 2            │"
+"│                        ││                                                    │"
+"│      ╔ Modifications non enregistrées ════════════════════════════════╗      │"
+"│      ║                                                                ║      │"
+"│      ║  Abandonner les modifications de « Acme Store 2 » ?            ║he    │"
+"│      ║                                                                ║      │"
+"│      ║  Échap revient au projet ; :w l'enregistre.                    ║      │"
+"│      ║                                                                ║.com:t│"
+"│      ║                                                                ║      │"
+"│      ╚════════════════════════════════════════════════════════════════╝      │"
+"│                        ││  Nom des branches          {key}-{slug}            │"
+"│                        ││                            exemple :               │"
+"└────────────────────────┘└────────────────────────────────────────────────────┘"
+"Entrée confirmer · Échap annuler                                       Lazy Opus"
