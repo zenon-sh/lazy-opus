@@ -61,9 +61,9 @@ instructions in the same conversation.
 Specs folder:
 
 - Each project has a specs folder, outside its repository: by default
-  `<app data dir>/specs/<project id>/`, changeable in the project editor
-  (refused if it lies inside the repository). The rule "no file inside the
-  managed projects" stays intact.
+  `specs/<project id>/` next to the configuration file, changeable in the
+  project editor (refused if it lies inside the repository). The rule "no
+  file inside the managed projects" stays intact.
 - A specs panel lists the project's `.md` files (title from the first
   heading, else the file name); the main view shows the selected one.
 

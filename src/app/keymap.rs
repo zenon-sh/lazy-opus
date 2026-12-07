@@ -29,7 +29,8 @@ pub enum Action {
     /// `o`: a new line below the focused one in a list, as in vim; on a
     /// status, sets it apart from the normal path, or back.
     OpenLine,
-    /// `r` in the statuses: reads the Jira workflow again.
+    /// `r` in the statuses: reads the Jira workflow again; in the specs
+    /// panel, the specs folder.
     Reload,
     /// `Ctrl+h` / `Ctrl+l`: to the left column or the main view, as between
     /// vim windows; `Ctrl+j` / `Ctrl+k`: between the panels of the column.
@@ -179,8 +180,10 @@ pub fn panel_bindings(panel: Panel) -> &'static [Binding] {
         binding("e ou Ctrl+l", "modifier"),
         binding("d", "supprimer"),
     ];
+    const SPECS: &[Binding] = &[binding("r", "relire le dossier")];
     match panel {
         Panel::Projects => PROJECTS,
+        Panel::Specs => SPECS,
     }
 }
 

@@ -8,15 +8,17 @@ pub mod statuses;
 pub mod tickets;
 pub mod worktree;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::keymap::Action;
 use super::text_field::{TextEdit, TextField};
 use super::{AfterSave, App, Done, Effect, Modal};
 use crate::branch;
+use crate::completion;
 use crate::config::{
     Hosting, HostingAuth, Platform, Project, Repository, SecretRef, Statuses, Tickets, WorktreePrep,
 };
+use crate::specs;
 use crate::statuses::effective;
 use hosting::{HostingField, HostingForm, TestState};
 use repository::{RepoField, RepoForm};
@@ -29,6 +31,8 @@ use worktree::{PrepField, PrepForm};
 pub enum Field {
     Name,
     Repo(RepoField),
+    /// Where the specs are written; empty for the default folder.
+    SpecsDir,
     Hosting(HostingField),
     Tickets(TicketsField),
     Statuses(StatusField),
@@ -63,6 +67,9 @@ pub struct Editor {
     pub inserting: bool,
     pub name: TextField,
     pub repo: RepoForm,
+    pub specs_dir: TextField,
+    /// Completion choices for the specs folder.
+    pub specs_choices: Vec<String>,
     pub hosting: HostingForm,
     pub tickets: TicketsForm,
     pub statuses: StatusesForm,
@@ -97,6 +104,14 @@ impl Editor {
         Self {
             name: TextField::new(original.name.clone()),
             repo: RepoForm::new(&original.repository, editing),
+            specs_dir: TextField::new(
+                original
+                    .specs_dir
+                    .as_ref()
+                    .map(|dir| dir.display().to_string())
+                    .unwrap_or_default(),
+            ),
+            specs_choices: Vec::new(),
             hosting: HostingForm::new(&original.hosting, editing),
             tickets,
             statuses: StatusesForm::new(&original),
@@ -127,6 +142,7 @@ impl Editor {
     pub fn fields(&self) -> Vec<Field> {
         let mut fields = vec![Field::Name];
         fields.extend(self.repo.fields().into_iter().map(Field::Repo));
+        fields.push(Field::SpecsDir);
         fields.extend(self.hosting.fields().into_iter().map(Field::Hosting));
         fields.extend(self.tickets.fields().into_iter().map(Field::Tickets));
         fields.extend(self.statuses.fields().into_iter().map(Field::Statuses));
@@ -145,11 +161,12 @@ impl Editor {
         self.focus = field;
         self.error = None;
         self.repo.choices.clear();
+        self.specs_choices.clear();
         self.tickets.choices.clear();
         self.prep.choices.clear();
         // The forms apply edits to their own focused field.
         match field {
-            Field::Name => {}
+            Field::Name | Field::SpecsDir => {}
             Field::Repo(f) => self.repo.focus = f,
             Field::Hosting(f) => self.hosting.focus = f,
             Field::Tickets(f) => self.tickets.focus = f,
@@ -206,6 +223,7 @@ impl Editor {
         matches!(
             self.focus,
             Field::Repo(RepoField::Path | RepoField::BaseBranch)
+                | Field::SpecsDir
                 | Field::Tickets(TicketsField::Project)
                 | Field::Prep(PrepField::File(_) | PrepField::Watched(_))
         )
@@ -227,6 +245,10 @@ impl Editor {
                 if let Some(url) = self.repo.remote_url().map(str::to_string) {
                     self.hosting.deduce(&url);
                 }
+            }
+            Field::SpecsDir => {
+                self.specs_dir.apply(edit);
+                self.specs_choices.clear();
             }
             Field::Hosting(_) => self.hosting.edit(edit),
             Field::Tickets(_) => {
@@ -273,6 +295,7 @@ impl Editor {
                 repo.branch_template != old_repo.branch_template
             }
             Field::Repo(RepoField::WorktreeDir) => repo.worktree_dir != old_repo.worktree_dir,
+            Field::SpecsDir => new.specs_dir != old.specs_dir,
             Field::Hosting(HostingField::Platform) => hosting.platform != old_hosting.platform,
             Field::Hosting(HostingField::Host) => hosting.host != old_hosting.host,
             Field::Hosting(HostingField::Repository) => {
@@ -323,11 +346,16 @@ impl Editor {
     }
 
     /// The first invalid field, focused, with the reason in `error`.
-    fn first_invalid_field(&mut self, projects: &[Project]) -> Option<Field> {
+    /// `config_path` gives the default specs folder.
+    fn first_invalid_field(&mut self, projects: &[Project], config_path: &Path) -> Option<Field> {
         let invalid = if let Some(error) = self.name_error(projects) {
             Some((Field::Name, error))
         } else if let Some((field, error)) = self.repo.first_error() {
             Some((Field::Repo(field), error))
+        } else if let Some(error) =
+            self.specs_dir_error(&self.default_specs_dir(projects, config_path))
+        {
+            Some((Field::SpecsDir, error))
         } else if let Some((field, error)) = self.hosting.first_error() {
             Some((Field::Hosting(field), error))
         } else if let Some((field, error)) = self.tickets.first_error_until(TicketsField::Jql) {
@@ -364,7 +392,50 @@ impl Editor {
             tickets,
             statuses: self.statuses.statuses(),
             worktree_prep: self.prep.prep(),
+            specs_dir: self.chosen_specs_dir(),
         }
+    }
+
+    /// The typed specs folder; `None` for the default one.
+    fn chosen_specs_dir(&self) -> Option<PathBuf> {
+        let typed = self.specs_dir.value().trim();
+        (!typed.is_empty()).then(|| completion::expand_home(typed))
+    }
+
+    /// The specs folder used when none is typed: a new project's one
+    /// follows the id it will get.
+    pub fn default_specs_dir(&self, projects: &[Project], config_path: &Path) -> PathBuf {
+        let id = if self.editing {
+            self.original.id.clone()
+        } else {
+            unique_id(self.name.value().trim(), projects)
+        };
+        specs::default_dir(config_path, &id)
+    }
+
+    /// Why the specs folder cannot be used: it must be absolute and outside
+    /// the repository, where lazy-opus never writes.
+    fn specs_dir_error(&self, default: &Path) -> Option<String> {
+        let chosen = self.chosen_specs_dir();
+        if chosen.as_ref().is_some_and(|dir| !dir.is_absolute()) {
+            return Some("Le dossier des specs doit être un chemin absolu.".into());
+        }
+        let dir = chosen.unwrap_or_else(|| default.to_path_buf());
+        specs::is_inside(&dir, &self.repo.repository().path).then(|| {
+            "Le dossier des specs doit être en dehors du dépôt : lazy-opus n'écrit aucun fichier dans les projets.".into()
+        })
+    }
+
+    /// Takes the folders completing the typed specs folder.
+    fn complete_specs_dir(&mut self, typed: &str, folders: &[String]) {
+        // Ignore an answer to an older text.
+        if self.specs_dir.value() != typed {
+            return;
+        }
+        let separator = completion::separator_in(typed).to_string();
+        let done = completion::complete(typed, folders, &separator);
+        self.specs_dir = TextField::new(done.value);
+        self.specs_choices = done.choices;
     }
 
     /// Key of the example ticket shown while naming branches.
@@ -409,6 +480,7 @@ fn new_project() -> Project {
         },
         statuses: Statuses::default(),
         worktree_prep: WorktreePrep::default(),
+        specs_dir: None,
     }
 }
 
@@ -649,6 +721,11 @@ impl App {
                 ));
             }
             Field::Repo(RepoField::BaseBranch) => editor.repo.complete_branch(),
+            Field::SpecsDir => {
+                return Some(Effect::ListDirectories(
+                    editor.specs_dir.value().to_string(),
+                ));
+            }
             Field::Prep(_) => {
                 let root = editor.repo.info.as_ref()?.root.clone();
                 let typed = editor.prep.path_to_complete()?;
@@ -846,7 +923,11 @@ impl App {
                 editor.repo.check_error = Some(sentence(&error));
             }
             (Effect::ListDirectories(typed), Ok(Done::Candidates(folders))) => {
-                editor.repo.complete_path(&typed, &folders);
+                if editor.focus == Field::SpecsDir {
+                    editor.complete_specs_dir(&typed, &folders);
+                } else {
+                    editor.repo.complete_path(&typed, &folders);
+                }
             }
             (Effect::ListFiles { typed, .. }, Ok(Done::Candidates(found))) => {
                 editor.prep.complete_path(&typed, &found);
@@ -967,7 +1048,10 @@ impl App {
 
     fn continue_save(&mut self) -> Option<Effect> {
         let editor = self.editor.as_mut()?;
-        if editor.first_invalid_field(&self.config.projects).is_some() {
+        if editor
+            .first_invalid_field(&self.config.projects, &self.config_path)
+            .is_some()
+        {
             editor.saving = false;
             editor.quit_after_save = false;
             return None;
@@ -1508,6 +1592,64 @@ mod tests {
         assert!(app.focus_main);
         assert!(!editor(&app).has_changes());
         assert!(!editor(&app).inserting);
+    }
+
+    #[test]
+    fn the_specs_folder_must_be_absolute_and_outside_the_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = editing(&dir);
+        let root = editor(&app).repo.repository().path;
+        set(&mut app, Field::SpecsDir, "specs");
+        assert_eq!(step(&mut app, Action::Save), None);
+        assert_eq!(editor(&app).focus, Field::SpecsDir);
+        assert_eq!(
+            editor(&app).error.as_deref(),
+            Some("Le dossier des specs doit être un chemin absolu.")
+        );
+
+        let inside = root.join("docs").join("specs");
+        set(&mut app, Field::SpecsDir, &inside.display().to_string());
+        assert_eq!(step(&mut app, Action::Save), None);
+        let error = editor(&app).error.clone().unwrap();
+        assert!(error.contains("en dehors du dépôt"), "{error}");
+
+        let outside = dir.path().join("acme-specs");
+        set(&mut app, Field::SpecsDir, &outside.display().to_string());
+        assert!(editor(&app).is_changed(Field::SpecsDir));
+        assert_eq!(step(&mut app, Action::Save), Some(Effect::SaveConfig));
+        let saved = &config::load(&app.config_path).unwrap().projects[1];
+        assert_eq!(saved.specs_dir.as_ref(), Some(&outside));
+        // The specs panel follows the new folder, which is not created.
+        assert_eq!(app.specs.dir(), Some(outside.as_path()));
+        assert!(!outside.exists());
+    }
+
+    #[test]
+    fn an_empty_specs_folder_is_the_default_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = editing(&dir);
+        assert_eq!(
+            editor(&app).default_specs_dir(&app.config.projects, &app.config_path),
+            dir.path().join("specs").join("b")
+        );
+        // A draft's default folder follows the id its name will give.
+        let draft = Editor::create(Vec::new());
+        assert_eq!(
+            draft.default_specs_dir(&app.config.projects, &app.config_path),
+            dir.path().join("specs").join("projet")
+        );
+        set(&mut app, Field::SpecsDir, "");
+        assert!(!editor(&app).has_changes());
+        step(&mut app, Action::Insert);
+        type_text(&mut app, &dir.path().display().to_string());
+        // Tab lists the folders: `repo` is the only one.
+        type_text(&mut app, std::path::MAIN_SEPARATOR_STR);
+        step(&mut app, Action::Complete);
+        let completed = editor(&app).specs_dir.value().to_string();
+        assert!(
+            completed.ends_with(&format!("repo{}", std::path::MAIN_SEPARATOR)),
+            "{completed}"
+        );
     }
 
     #[test]

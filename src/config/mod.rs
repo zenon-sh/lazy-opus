@@ -182,6 +182,7 @@ pub mod fixtures {
             },
             statuses: Statuses::default(),
             worktree_prep: WorktreePrep::default(),
+            specs_dir: None,
         }
     }
 

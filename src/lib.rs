@@ -11,5 +11,6 @@ pub mod hosting;
 pub mod http;
 pub mod jira;
 pub mod secrets;
+pub mod specs;
 pub mod statuses;
 pub mod ui;
