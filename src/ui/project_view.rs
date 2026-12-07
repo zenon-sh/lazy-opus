@@ -1,16 +1,18 @@
 //! A project's configuration, as shown in the main zone.
 
+use std::path::Path;
 use std::str::FromStr;
 
 use ratatui::style::{Color, Stylize};
 use ratatui::text::{Line, Span};
 
 use crate::config::{Condition, HostingAuth, Platform, Project, Status};
-use crate::statuses;
+use crate::{specs, statuses};
 
 const LABEL_WIDTH: usize = 26;
 
-pub fn lines(project: &Project) -> Vec<Line<'static>> {
+/// `config_path` gives the default specs folder.
+pub fn lines(project: &Project, config_path: &Path) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let repo = &project.repository;
     section(&mut lines, "Dépôt");
@@ -23,6 +25,18 @@ pub fn lines(project: &Project) -> Vec<Line<'static>> {
         "Dossier des worktrees",
         repo.worktree_dir.clone(),
     );
+
+    section(&mut lines, "Specs");
+    let dir = specs::dir_of(config_path, project).display().to_string();
+    if project.specs_dir.is_some() {
+        field(&mut lines, "Dossier", dir);
+    } else {
+        field_spans(
+            &mut lines,
+            "Dossier",
+            vec![Span::raw(dir), Span::raw("  (par défaut)").dim()],
+        );
+    }
 
     let hosting = &project.hosting;
     let (platform, cli) = match hosting.platform {

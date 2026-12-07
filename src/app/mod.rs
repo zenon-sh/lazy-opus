@@ -10,7 +10,7 @@ pub mod text_field;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -24,6 +24,7 @@ use crate::git::{self, RepoInfo};
 use crate::hosting::{self, RepoCheck, cli};
 use crate::jira::{self, Connection};
 use crate::secrets::{KeyringStore, Secret, SecretStore};
+use crate::specs::{self, Spec};
 use crate::statuses::WorkflowStatus;
 use crate::ui;
 use editor::hosting::TestAuth;
@@ -36,10 +37,12 @@ use selection::Selection;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
     Projects,
+    /// The specs of the selected project.
+    Specs,
 }
 
 impl Panel {
-    pub const ALL: &[Panel] = &[Panel::Projects];
+    pub const ALL: &[Panel] = &[Panel::Projects, Panel::Specs];
 
     fn index(self) -> usize {
         Self::ALL.iter().position(|&p| p == self).unwrap_or(0)
@@ -53,7 +56,30 @@ impl Panel {
     pub fn title(self) -> &'static str {
         match self {
             Panel::Projects => "Projets",
+            Panel::Specs => "Specs",
         }
+    }
+}
+
+/// The specs of the selected project, as last listed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpecList {
+    /// Project id and folder listed, or being listed.
+    pub source: Option<(String, PathBuf)>,
+    pub loading: bool,
+    pub specs: Vec<Spec>,
+    /// Why the folder could not be read.
+    pub error: Option<String>,
+    pub selection: Selection,
+}
+
+impl SpecList {
+    pub fn dir(&self) -> Option<&Path> {
+        self.source.as_ref().map(|(_, dir)| dir.as_path())
+    }
+
+    pub fn selected(&self) -> Option<&Spec> {
+        self.selection.selected().and_then(|i| self.specs.get(i))
     }
 }
 
@@ -122,6 +148,11 @@ pub enum Effect {
         auth: JiraAuth,
         project_key: String,
     },
+    /// Reads the specs of a project.
+    ListSpecs {
+        project_id: String,
+        dir: PathBuf,
+    },
 }
 
 impl Effect {
@@ -152,6 +183,7 @@ pub enum Done {
     Jira(Connection),
     Count(u64),
     Statuses(Vec<WorkflowStatus>),
+    Specs(Vec<Spec>),
 }
 
 /// A confirmation popup. While one is open, only `Entrée` (confirm),
@@ -233,6 +265,7 @@ pub struct App {
     pub focus_main: bool,
     /// Projects, then the draft of a new project if there is one.
     pub project_selection: Selection,
+    pub specs: SpecList,
     pub main_scroll: u16,
     pub main_view: Cell<MainView>,
     pub modal: Option<Modal>,
@@ -254,7 +287,7 @@ impl App {
         {
             project_selection.select(index);
         }
-        Self {
+        let mut app = Self {
             saved_config: config.clone(),
             config,
             after_save: None,
@@ -263,6 +296,7 @@ impl App {
             focus: Panel::Projects,
             focus_main: false,
             project_selection,
+            specs: SpecList::default(),
             main_scroll: 0,
             main_view: Cell::default(),
             modal: None,
@@ -271,6 +305,72 @@ impl App {
             status: None,
             show_help: false,
             should_quit: false,
+        };
+        // The first list is asked for by `start`, not by the first key.
+        app.specs.source = app.specs_source();
+        app
+    }
+
+    /// Effect to carry out once the app is created: listing the specs of
+    /// the selected project.
+    pub fn start(&mut self) -> Option<Effect> {
+        self.list_specs(true)
+    }
+
+    /// The project and folder whose specs the panel shows.
+    fn specs_source(&self) -> Option<(String, PathBuf)> {
+        let project = self.selected_project()?;
+        Some((
+            project.id.clone(),
+            specs::dir_of(&self.config_path, project),
+        ))
+    }
+
+    /// Lists the specs again when the selected project or its folder
+    /// changed, or always when `force`d (entering the panel, `r`).
+    fn list_specs(&mut self, force: bool) -> Option<Effect> {
+        let Some(source) = self.specs_source() else {
+            self.specs = SpecList::default();
+            return None;
+        };
+        if self.specs.source.as_ref() == Some(&source) && !force {
+            return None;
+        }
+        if self.specs.source.as_ref() != Some(&source) {
+            self.specs = SpecList::default();
+        }
+        let (project_id, dir) = source.clone();
+        self.specs.source = Some(source);
+        self.specs.loading = true;
+        Some(Effect::ListSpecs { project_id, dir })
+    }
+
+    /// Takes a listing, unless another project was selected meanwhile. The
+    /// selected spec stays selected.
+    fn specs_listed(&mut self, source: (String, PathBuf), result: Result<Done, String>) {
+        if self.specs.source.as_ref() != Some(&source) {
+            return;
+        }
+        self.specs.loading = false;
+        match result {
+            Ok(Done::Specs(specs)) => {
+                let selected = self.specs.selected().map(|s| s.path.clone());
+                self.specs.selection.set_len(specs.len());
+                if let Some(index) = specs
+                    .iter()
+                    .position(|s| Some(&s.path) == selected.as_ref())
+                {
+                    self.specs.selection.select(index);
+                }
+                self.specs.specs = specs;
+                self.specs.error = None;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                self.specs.specs.clear();
+                self.specs.selection.set_len(0);
+                self.specs.error = Some(error);
+            }
         }
     }
 
@@ -328,7 +428,16 @@ impl App {
         }
     }
 
+    /// Handles a key's action. The specs panel follows the selected project,
+    /// and is read again each time it is entered.
     pub fn update(&mut self, action: Action) -> Option<Effect> {
+        let before = self.focus;
+        let effect = self.handle(action);
+        let entered = self.focus == Panel::Specs && before != Panel::Specs;
+        effect.or_else(|| self.list_specs(entered))
+    }
+
+    fn handle(&mut self, action: Action) -> Option<Effect> {
         self.status = None;
         if self.show_help {
             match action {
@@ -369,7 +478,10 @@ impl App {
             Action::ScrollUp => self.scroll_up(SCROLL_LINES),
             Action::HalfPageDown => self.scroll_down(self.half_page()),
             Action::HalfPageUp => self.scroll_up(self.half_page()),
-            Action::Open | Action::Select => return self.open(),
+            Action::Reload if self.focus == Panel::Specs => return self.list_specs(true),
+            // The specs panel only lists for now.
+            _ if self.focus == Panel::Specs => {}
+            Action::Open | Action::Select => return self.activate_selected_project(),
             Action::Add
                 if self
                     .editor
@@ -397,8 +509,12 @@ impl App {
 
     /// `1`…: focuses a numbered panel of the left column.
     fn focus_panel(&mut self, index: usize) {
-        if let Some(&panel) = Panel::ALL.get(index) {
+        if let Some(&panel) = Panel::ALL.get(index)
+            && panel != self.focus
+        {
             self.focus = panel;
+            // The main zone shows another thing.
+            self.main_scroll = 0;
         }
     }
 
@@ -418,7 +534,16 @@ impl App {
     /// May return the next effect to carry out (e.g. the next connection test
     /// before saving).
     pub fn effect_done(&mut self, effect: Effect, result: Result<Done, String>) -> Option<Effect> {
+        // A save may have changed the selected project or its specs folder.
+        self.effect_finished(effect, result)
+            .or_else(|| self.list_specs(false))
+    }
+
+    fn effect_finished(&mut self, effect: Effect, result: Result<Done, String>) -> Option<Effect> {
         match (effect, result) {
+            (Effect::ListSpecs { project_id, dir }, result) => {
+                self.specs_listed((project_id, dir), result);
+            }
             (
                 effect @ (Effect::InspectRepository { .. }
                 | Effect::ListDirectories(_)
@@ -492,12 +617,6 @@ impl App {
             return false;
         }
         true
-    }
-
-    fn open(&mut self) -> Option<Effect> {
-        match self.focus {
-            Panel::Projects => self.activate_selected_project(),
-        }
     }
 
     fn activate_selected_project(&mut self) -> Option<Effect> {
@@ -592,11 +711,16 @@ impl App {
     }
 
     fn move_selection(&mut self, step: fn(&mut Selection)) {
-        let selection = match self.focus {
-            Panel::Projects => &mut self.project_selection,
-        };
-        let before = selection.selected();
-        let mut moved = selection.clone();
+        if self.focus == Panel::Specs {
+            let before = self.specs.selection.selected();
+            step(&mut self.specs.selection);
+            if self.specs.selection.selected() != before {
+                self.main_scroll = 0;
+            }
+            return;
+        }
+        let before = self.project_selection.selected();
+        let mut moved = self.project_selection.clone();
         step(&mut moved);
         if moved.selected() == before {
             return;
@@ -617,7 +741,7 @@ impl App {
 
     fn move_focus(&mut self, offset: usize) {
         let index = (self.focus.index() + offset) % Panel::ALL.len();
-        self.focus = Panel::ALL[index];
+        self.focus_panel(index);
     }
 }
 
@@ -649,6 +773,7 @@ pub fn perform(effect: &Effect, app: &App, store: &dyn SecretStore) -> Result<Do
                 .cloned()
                 .collect(),
         )),
+        Effect::ListSpecs { dir, .. } => specs::list(dir).map(Done::Specs),
         Effect::DeleteSecrets(secrets) => delete_secrets(secrets, store),
         Effect::SaveProject {
             store: tokens,
@@ -768,21 +893,8 @@ pub fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
     let store = KeyringStore;
     // Slow effects come back here from their thread.
     let (done_tx, done_rx) = mpsc::channel();
+    let mut effects: VecDeque<Effect> = app.start().into_iter().collect();
     while !app.should_quit {
-        terminal.draw(|frame| ui::render(frame, &app))?;
-        let mut effects = VecDeque::new();
-        if event::poll(Duration::from_millis(100))?
-            && let Event::Key(key) = event::read()?
-        {
-            let action = match app.key_mode() {
-                KeyMode::Navigation => keymap::action_for(key),
-                KeyMode::Text => keymap::text_action_for(key),
-            };
-            effects.extend(action.and_then(|action| app.update(action)));
-        }
-        for (effect, result) in done_rx.try_iter() {
-            effects.extend(app.effect_done(effect, result));
-        }
         // An effect may lead to another one (a test, then the save).
         while let Some(effect) = effects.pop_front() {
             if effect.is_slow() {
@@ -796,6 +908,19 @@ pub fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
                 let result = perform(&effect, &app, &store);
                 effects.extend(app.effect_done(effect, result));
             }
+        }
+        terminal.draw(|frame| ui::render(frame, &app))?;
+        if event::poll(Duration::from_millis(100))?
+            && let Event::Key(key) = event::read()?
+        {
+            let action = match app.key_mode() {
+                KeyMode::Navigation => keymap::action_for(key),
+                KeyMode::Text => keymap::text_action_for(key),
+            };
+            effects.extend(action.and_then(|action| app.update(action)));
+        }
+        for (effect, result) in done_rx.try_iter() {
+            effects.extend(app.effect_done(effect, result));
         }
     }
     Ok(())
@@ -898,11 +1023,129 @@ mod tests {
     fn panel_moves_wrap_and_unknown_numbers_are_ignored() {
         let mut app = app_with(&[]);
         app.update(Action::NextPanel);
+        assert_eq!(app.focus, Panel::Specs);
+        app.update(Action::NextPanel);
         assert_eq!(app.focus, Panel::Projects);
         app.update(Action::PreviousPanel);
-        assert_eq!(app.focus, Panel::Projects);
+        assert_eq!(app.focus, Panel::Specs);
         app.update(Action::FocusPanel(7));
+        assert_eq!(app.focus, Panel::Specs);
+        app.update(Action::FocusPanel(0));
         assert_eq!(app.focus, Panel::Projects);
+    }
+
+    /// Projects "a" and "b" on disk; "b" keeps its specs in `specs_b`.
+    fn app_with_specs(dir: &tempfile::TempDir) -> (App, PathBuf) {
+        let specs_b = dir.path().join("specs_b");
+        let mut b = basic_project("b", "B");
+        b.specs_dir = Some(specs_b.clone());
+        let config = Config {
+            projects: vec![basic_project("a", "A"), b],
+            ..Config::default()
+        };
+        let path = dir.path().join("config.toml");
+        config::save(&path, &config).unwrap();
+        (App::new(config, path), specs_b)
+    }
+
+    /// Runs `effect` and the ones it leads to.
+    fn carry_out(app: &mut App, store: &MemoryStore, mut next: Option<Effect>) {
+        while let Some(effect) = next {
+            let result = perform(&effect, app, store);
+            next = app.effect_done(effect, result);
+        }
+    }
+
+    fn spec_titles(app: &App) -> Vec<&str> {
+        app.specs.specs.iter().map(|s| s.title.as_str()).collect()
+    }
+
+    #[test]
+    fn the_specs_panel_follows_the_selected_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, specs_b) = app_with_specs(&dir);
+        let store = MemoryStore::default();
+        let specs_a = dir.path().join("specs").join("a");
+        std::fs::create_dir_all(&specs_a).unwrap();
+        std::fs::write(specs_a.join("export.md"), "# Export CSV").unwrap();
+        std::fs::create_dir_all(&specs_b).unwrap();
+        std::fs::write(specs_b.join("login.md"), "# Connexion SSO").unwrap();
+
+        let start = app.start();
+        assert_eq!(
+            start,
+            Some(Effect::ListSpecs {
+                project_id: "a".into(),
+                dir: specs_a.clone()
+            })
+        );
+        carry_out(&mut app, &store, start);
+        assert_eq!(spec_titles(&app), ["Export CSV"]);
+
+        let effect = app.update(Action::Next);
+        assert!(matches!(&effect, Some(Effect::ListSpecs { dir, .. }) if *dir == specs_b));
+        // Until the folder is read, the other project's specs are gone.
+        assert!(app.specs.specs.is_empty() && app.specs.loading);
+        carry_out(&mut app, &store, effect);
+        assert_eq!(spec_titles(&app), ["Connexion SSO"]);
+        // Nothing to read again while the project stays the same.
+        assert_eq!(app.update(Action::Next), None);
+    }
+
+    #[test]
+    fn entering_the_panel_or_r_reads_the_folder_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = app_with_specs(&dir);
+        let store = MemoryStore::default();
+        let start = app.start();
+        carry_out(&mut app, &store, start);
+        assert!(app.specs.specs.is_empty());
+
+        let specs_a = dir.path().join("specs").join("a");
+        std::fs::create_dir_all(&specs_a).unwrap();
+        std::fs::write(specs_a.join("b.md"), "# Bêta").unwrap();
+        let effect = app.update(Action::FocusPanel(1));
+        carry_out(&mut app, &store, effect);
+        assert_eq!(spec_titles(&app), ["Bêta"]);
+
+        // j/k move among the specs; `r` keeps the selected one.
+        std::fs::write(specs_a.join("c.md"), "# Gamma").unwrap();
+        let effect = app.update(Action::Reload);
+        carry_out(&mut app, &store, effect);
+        app.update(Action::Last);
+        assert_eq!(app.specs.selected().unwrap().title, "Gamma");
+        std::fs::write(specs_a.join("a.md"), "# Alpha").unwrap();
+        let effect = app.update(Action::Reload);
+        carry_out(&mut app, &store, effect);
+        assert_eq!(spec_titles(&app), ["Alpha", "Bêta", "Gamma"]);
+        assert_eq!(app.specs.selected().unwrap().title, "Gamma");
+        // Projects keys do nothing here: no project is deleted or activated.
+        assert_eq!(app.update(Action::Delete), None);
+        assert_eq!(app.update(Action::Open), None);
+        assert_eq!(app.modal, None);
+    }
+
+    #[test]
+    fn an_unreadable_folder_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = app_with_specs(&dir);
+        // A file where the folder should be.
+        std::fs::create_dir_all(dir.path().join("specs")).unwrap();
+        std::fs::write(dir.path().join("specs").join("a"), "").unwrap();
+        let start = app.start();
+        carry_out(&mut app, &MemoryStore::default(), start);
+        let error = app.specs.error.clone().unwrap();
+        assert!(error.starts_with("lecture de "), "{error}");
+    }
+
+    #[test]
+    fn a_stale_listing_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = app_with_specs(&dir);
+        let start = app.start().unwrap();
+        app.update(Action::Next);
+        app.effect_done(start, Ok(Done::Specs(Vec::new())));
+        assert!(app.specs.loading);
     }
 
     #[test]

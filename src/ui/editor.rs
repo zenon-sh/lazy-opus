@@ -45,6 +45,10 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App, editor: &Editor) {
 
     let mut view = View {
         editor,
+        default_specs_dir: editor
+            .default_specs_dir(&app.config.projects, &app.config_path)
+            .display()
+            .to_string(),
         focused: app.focus_main,
         width: inner.width,
         lines: Vec::new(),
@@ -84,6 +88,8 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App, editor: &Editor) {
 
 struct View<'a> {
     editor: &'a Editor,
+    /// Shown while the specs folder is left empty.
+    default_specs_dir: String,
     /// The main view has the focus: the focused field is highlighted.
     focused: bool,
     width: u16,
@@ -100,6 +106,9 @@ impl View<'_> {
         self.text(Field::Name, "Nom", &editor.name);
 
         self.repository();
+        self.section("Specs");
+        let placeholder = format!("{} (par défaut)", self.default_specs_dir);
+        self.text_or(Field::SpecsDir, "Dossier", &editor.specs_dir, &placeholder);
         self.hosting();
         self.tickets();
 
@@ -556,6 +565,7 @@ impl View<'_> {
         }
         let choices = match field {
             Field::Repo(_) => &self.editor.repo.choices,
+            Field::SpecsDir => &self.editor.specs_choices,
             Field::Tickets(_) => &self.editor.tickets.choices,
             Field::Prep(_) => &self.editor.prep.choices,
             _ => return,

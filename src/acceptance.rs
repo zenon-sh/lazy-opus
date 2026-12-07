@@ -43,7 +43,10 @@ impl Session {
             Err(e) => App::with_load_error(config_path.to_path_buf(), e.to_string()),
         };
         app.open_creation_on_first_launch();
-        Self { app, store }
+        let first = app.start();
+        let mut session = Self { app, store };
+        session.carry_out(first);
+        session
     }
 
     fn restart(self) -> Self {
@@ -56,7 +59,12 @@ impl Session {
             KeyMode::Navigation => keymap::action_for(key),
             KeyMode::Text => keymap::text_action_for(key),
         };
-        let mut next = action.and_then(|a| self.app.update(a));
+        let effect = action.and_then(|a| self.app.update(a));
+        self.carry_out(effect);
+    }
+
+    /// An effect, then the ones it leads to, as the event loop does.
+    fn carry_out(&mut self, mut next: Option<Effect>) {
         while let Some(effect) = next {
             let result = match &effect {
                 // `gh` has a token, and the hosting answers.

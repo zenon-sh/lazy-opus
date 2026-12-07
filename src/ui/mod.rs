@@ -6,6 +6,7 @@ mod help;
 mod panels;
 mod popup;
 mod project_view;
+mod spec_view;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -39,10 +40,14 @@ pub fn render(frame: &mut Frame, app: &App) {
         let block = panel_block(panel, app.focus == panel && !app.focus_main);
         match panel {
             Panel::Projects => panels::projects::render(frame, area, block, app),
+            Panel::Specs => panels::specs::render(frame, area, block, app),
         }
     }
 
+    // The main zone shows what the focused panel selects.
+    let specs = app.focus == Panel::Specs && !app.focus_main && app.load_error.is_none();
     match app.selected_editor() {
+        _ if specs => spec_view::render(frame, main, app),
         Some(e) => editor::render(frame, main, app, e),
         None => render_main(frame, main, app),
     }
@@ -102,7 +107,7 @@ fn render_main(frame: &mut Frame, area: Rect, app: &App) {
         format!(" {} ", project.name)
     };
     let block = Block::bordered().title(title);
-    let lines = project_view::lines(project);
+    let lines = project_view::lines(project, &app.config_path);
 
     // Tell the app how far it can scroll, then clamp in case the terminal grew.
     let height = block.inner(area).height;
@@ -537,6 +542,62 @@ mod tests {
         let text = screen_text(&draw_sized(&app, 100, 40));
         assert!(text.contains("Vue du projet"), "{text}");
         assert!(text.contains(":w ou Ctrl+s"), "{text}");
+    }
+
+    /// The specs panel focused on "Acme Store", its folder read.
+    fn app_on_specs(specs: Vec<crate::specs::Spec>) -> App {
+        let mut app = app_with_projects();
+        app.update(Action::FocusPanel(1));
+        app.specs.loading = false;
+        app.specs.selection = crate::app::selection::Selection::new(specs.len());
+        app.specs.specs = specs;
+        app
+    }
+
+    #[test]
+    fn the_selected_spec_fills_the_main_view() {
+        let dir = PathBuf::from("C:/Users/me/AppData/Roaming/lazy-opus/specs/b");
+        let spec = |file: &str, title: &str, text: &str| crate::specs::Spec {
+            path: dir.join(file),
+            title: title.into(),
+            text: text.into(),
+        };
+        let mut app = app_on_specs(vec![
+            spec("connexion-sso.md", "Connexion SSO", "# Connexion SSO"),
+            spec(
+                "export-csv.md",
+                "Export CSV des commandes",
+                "# Export CSV des commandes\n\n\
+                 Les gestionnaires exportent les commandes filtrées au format CSV, \
+                 pour les reprendre dans un tableur sans copier écran par écran.\n\n\
+                 ## Critères d'acceptation\n\n\
+                 - le fichier reprend les colonnes affichées\n\
+                 ```\nid;date;montant\n```",
+            ),
+        ]);
+        app.update(Action::Next);
+        insta::assert_snapshot!(draw_sized(&app, 100, 20).backend());
+    }
+
+    #[test]
+    fn without_specs_the_folder_is_shown() {
+        let app = app_on_specs(Vec::new());
+        let text = screen_text(&draw_sized(&app, 100, 16));
+        assert!(text.contains("Aucune spec pour ce projet."), "{text}");
+        assert!(
+            text.contains("Dossier : C:/Users/me/AppData/Roaming/lazy-opus"),
+            "{text}"
+        );
+        assert!(text.contains("r relire le dossier"), "{text}");
+    }
+
+    #[test]
+    fn an_unreadable_specs_folder_is_shown_in_clear() {
+        let mut app = app_on_specs(Vec::new());
+        app.specs.error = Some("lecture de C:/specs impossible : accès refusé".into());
+        let text = screen_text(&draw_sized(&app, 100, 16));
+        assert!(text.contains("Dossier illisible"), "{text}");
+        assert!(text.contains("lecture de C:/specs impossible"), "{text}");
     }
 
     #[test]

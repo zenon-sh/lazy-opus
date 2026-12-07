@@ -42,6 +42,10 @@ pub struct Project {
     pub statuses: Statuses,
     #[serde(default, skip_serializing_if = "is_default")]
     pub worktree_prep: WorktreePrep,
+    /// Where the project's specs are written, always outside its repository;
+    /// next to the configuration when absent (`specs::default_dir`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specs_dir: Option<PathBuf>,
 }
 
 /// Keeps empty sections out of the written file.
